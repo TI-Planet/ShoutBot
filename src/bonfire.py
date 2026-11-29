@@ -1,6 +1,7 @@
 from .parser import Parser
 import asyncio
 import logging
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 
 logger = logging.getLogger(__name__)
@@ -93,20 +94,33 @@ class bonfire:
 	def getName(self, user):
 		return user.display_name if self.config.DISCORD.useDisplayName else user.name
 
-	def attachmentToString(self, attachment):
-		extension = attachment.url.split('.')[-1].lower()
+	IMAGE_EXTENSIONS = ('png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp')
 
-		if attachment.width is not None and extension in ['png', 'jpg', 'jpeg', 'gif', 'bmp']:
+	def attachmentToString(self, attachment):
+		# Attachment URLs carry signed query parameters (ex, is, hm) that must be kept.
+		path = urlsplit(attachment.url).path
+		extension = path.rsplit('.', 1)[-1].lower() if '.' in path.rsplit('/', 1)[-1] else ''
+		is_image = (attachment.content_type or '').startswith('image/') or extension in self.IMAGE_EXTENSIONS
+
+		if attachment.width and attachment.height and is_image:
 			width, height = self.thumbnailDimensions(attachment.width, attachment.height)
-			ret = f'[url={attachment.url}][img]{attachment.proxy_url}?width={width}&height={height}[/img][/url]'
+			thumbnail = self.withQuery(attachment.proxy_url, width=width, height=height)
+			ret = f'[url={attachment.url}][img]{thumbnail}[/img][/url]'
 		else:
-			basename = attachment.url.split('/')[-1]
+			basename = attachment.filename or unquote(path.rsplit('/', 1)[-1])
 			ret = f'[url={attachment.url}]{basename}[/url]'
 
 		if attachment.is_spoiler():
 			ret = f'[ispoiler]{ret}[/ispoiler]'
 
 		return ret
+
+	@staticmethod
+	def withQuery(url, **params):
+		parts = urlsplit(url)
+		query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key not in params]
+		query += [(key, str(value)) for key, value in params.items()]
+		return urlunsplit(parts._replace(query=urlencode(query)))
 
 	def thumbnailDimensions(self, width, height):
 		max_w = self.config.TIPLANET.thumbnails.maxWidth
