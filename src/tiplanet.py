@@ -1,9 +1,9 @@
 import json
 import os
 import re
+import xml.etree.ElementTree as ET
 
 import requests
-from bs4 import BeautifulSoup
 from discord import AllowedMentions, Object, RequestsWebhookAdapter, Webhook
 from requests.adapters import HTTPAdapter
 from requests.packages.urllib3.util.retry import Retry
@@ -14,6 +14,7 @@ from .parser import Parser
 
 class tiplanet:
 	PUBLIC_CHANNEL_ID = "0"
+	HTTP_TIMEOUT = (5, 30)
 
 	def __init__(self, config):
 		self.session = requests.Session()
@@ -22,7 +23,8 @@ class tiplanet:
 				max_retries=Retry(
 					total=config.REQUESTS.retry.total,
 					status_forcelist=config.REQUESTS.retry.status_forcelist,
-					method_whitelist=config.REQUESTS.retry.method_whitelist
+					allowed_methods=frozenset(method for method in config.REQUESTS.retry.method_whitelist
+						if method in ("GET", "HEAD", "OPTIONS")) or {"GET"}
 				)
 			)
 		)
@@ -51,7 +53,9 @@ class tiplanet:
 			'login': 'Connexion'
 		}
 
-		self.session.post(loginUrl, data=payload, verify=not self.config.localServer)
+		response = self.session.post(loginUrl, data=payload, verify=not self.config.localServer,
+			timeout=self.HTTP_TIMEOUT)
+		response.raise_for_status()
 		self.keepAwake = setInterval(self.login, self.config.keepAwake)
 
 	def logout(self):
@@ -64,36 +68,42 @@ class tiplanet:
 			'password': self.config.user.password,
 		}
 
-		self.session.post(f"{logoutUrl}&sid={sid}", data=payload)
+		self.session.post(f"{logoutUrl}&sid={sid}", data=payload, timeout=self.HTTP_TIMEOUT).raise_for_status()
+
+	def parseChatResponse(self, response):
+		response.raise_for_status()
+		root = ET.fromstring(response.text)
+		if root.tag != "root":
+			raise ValueError("Unexpected AJAXChat response")
+		if root.find("./infos/info[@type='logout']") is not None:
+			self.login()
+			raise RuntimeError("AJAXChat session expired")
+		if root.find("messages") is None:
+			raise ValueError("AJAXChat response has no message list")
+		return root
+
+	def publicMessages(self, root):
+		return [{
+			"id": message.get("id"),
+			"userId": message.get("userID"),
+			"userRole": message.get("userRole"),
+			"userName": message.findtext("username", ""),
+			"content": message.findtext("text", "")
+		} for message in root.findall("./messages/message")
+			if message.get("channelID") == self.PUBLIC_CHANNEL_ID]
 
 	def getChat(self):
-		payload = {}
-		if self.lastId:
-			payload["lastID"] = self.lastId
-		chat = self.session.post(self.getUrl(self.config.chat), data=payload)
-		soup = BeautifulSoup(chat.text, "html.parser")
-
-		messages = [{
-			"id": message.get("id"),
-			"userId": message.get("userid"),
-			"userRole": message.get("userrole"),
-			"userName": message.username.text,
-			"content": message.find('text').text
-		} for message in soup.find_all("message")
-			if message.get("channelid") == self.PUBLIC_CHANNEL_ID]
-
-		return messages
+		payload = {"lastID": self.lastId} if self.lastId is not None else {}
+		chat = self.session.post(self.getUrl(self.config.chat), data=payload, timeout=self.HTTP_TIMEOUT)
+		return self.publicMessages(self.parseChatResponse(chat))
 
 	def getOnline(self):
-		chat = self.session.get(self.getUrl(self.config.chat))
-		soup = BeautifulSoup(chat.text, "html.parser")
-
-		users = [{
-			"username": user.text,
-			"mobile": int(user.get("ismobile")) == 1
-		} for user in soup.find_all("user")]
-
-		return users
+		chat = self.session.get(self.getUrl(self.config.chat), timeout=self.HTTP_TIMEOUT)
+		root = self.parseChatResponse(chat)
+		return [{
+			"username": user.text or "",
+			"mobile": user.get("isMobile") == "1"
+		} for user in root.findall("./users/user")]
 
 	async def updateChat(self, bot):
 		messages = self.getChat()
@@ -199,16 +209,15 @@ class tiplanet:
 			"text": message
 		}
 
-		chat = self.session.post(self.getUrl(self.config.chat), data=payload)
-		soup = BeautifulSoup(chat.text, "html.parser")
-
-		return [message.get("id") for message in soup.find_all("message")][-1]
+		chat = self.session.post(self.getUrl(self.config.chat), data=payload, timeout=self.HTTP_TIMEOUT)
+		return self.publicMessages(self.parseChatResponse(chat))[-1]["id"]
 
 	def deleteChatMessage(self, id):
 		payload = {
 			"delete": id
 		}
-		self.session.post(self.getUrl(self.config.chat), data=payload)
+		chat = self.session.post(self.getUrl(self.config.chat), data=payload, timeout=self.HTTP_TIMEOUT)
+		self.parseChatResponse(chat)
 
 	def getUrl(self, url):
 		return f"https://{self.config.host}{url}"
