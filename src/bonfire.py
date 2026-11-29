@@ -3,6 +3,8 @@ import asyncio
 import logging
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
+from discord import MessageReferenceType
+
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +27,10 @@ class bonfire:
 		if (message.channel.id == self.config.SHOUTBOX.channel):
 			try:
 				track = not self.config.TIPLANET.selfBot or not message.content.startswith('/')
-				text = self.generateMessage(message)
 				# Handlers reach the lock in Discord arrival order, and asyncio.Lock wakes waiters in order.
 				# Holding it until the mapping is stored keeps the poller from relaying this post back.
 				async with self.chat.lock:
+					text = self.generateMessage(message)
 					chat_id = await asyncio.to_thread(self.chat.postChatMessage, text, track=track)
 					if chat_id is not None:
 						self.chat.rememberMessage(chat_id, message.id, "discord")
@@ -57,7 +59,8 @@ class bonfire:
 
 		# A reply may refer to a deleted message or one outside the Discord cache.
 		reference = getattr(message.reference, "resolved", None)
-		if getattr(reference, "author", None) is not None:
+		parent_id = self.getForumReplyID(message)
+		if parent_id is None and getattr(reference, "author", None) is not None:
 			author = self.getName(reference.author)
 
 			quote = reference.clean_content
@@ -79,7 +82,17 @@ class bonfire:
 
 		msg = self.parser.parse_markdown2bbcode(message.clean_content)
 
-		return f"{name if not self.config.TIPLANET.selfBot else ''}{quotePrefix}{msg}{attachmentSuffix}"
+		reply_prefix = f"[reply={parent_id}] " if parent_id is not None else ""
+		return f"{reply_prefix}{name if not self.config.TIPLANET.selfBot else ''}{quotePrefix}{msg}{attachmentSuffix}"
+
+	def getForumReplyID(self, message):
+		reference = message.reference
+		if getattr(reference, "type", None) != MessageReferenceType.default:
+			return None
+		if reference.channel_id != message.channel.id or (self.config.TIPLANET.selfBot and message.content.startswith('/')):
+			return None
+		return next((chat_id for chat_id, discord_id, _ in reversed(self.chat.deletionQueue)
+			if discord_id == reference.message_id), None)
 
 	def getColor(self, author):
 		try:

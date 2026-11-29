@@ -5,6 +5,17 @@ from random import choice
 from reTagParser.reTagParser import Parser as reParser
 
 
+REPLY_MARKER = re.compile(r"^\[reply=([1-9][0-9]{0,9})\] (?=[\s\S])")
+
+
+def split_reply_marker(text, message_id):
+	"""Read a single leading reply marker before passing the body to either formatter."""
+	match = REPLY_MARKER.match(text)
+	if match and int(match[1]) < message_id:
+		return int(match[1]), text[match.end():]
+	return None, text
+
+
 class Parser:
 	def __init__(self, config):
 		self.config = config

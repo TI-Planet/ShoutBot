@@ -13,13 +13,13 @@ from pathlib import Path
 
 import aiohttp
 import requests
-from discord import AllowedMentions, NotFound, Object, Webhook
+from discord import AllowedMentions, HTTPException, NotFound, Object, Webhook
 from requests.adapters import HTTPAdapter
 from urllib3 import disable_warnings
 from urllib3.exceptions import InsecureRequestWarning
 from urllib3.util.retry import Retry
 
-from .parser import Parser
+from .parser import Parser, split_reply_marker
 
 
 logger = logging.getLogger(__name__)
@@ -181,6 +181,9 @@ class tiplanet:
 			await self.deleteDiscordMessage(bot, deletion[1])
 			return
 
+		parent_id, content = split_reply_marker(content, int(message["id"]))
+		message["content"] = content
+		message["replyTo"] = parent_id
 		message["avatar"] = f"https://tiplanet.org/forum/avatar.php?id={user_id}"
 		if user_id in self.config.bots:
 			match = re.match(r"^\[b]\[color=#?\w+]\[url=(?P<avatar>.+?)](?P<name>.+?)\[/url]\[/color]\[/b]: ", content)
@@ -203,7 +206,7 @@ class tiplanet:
 			pass
 
 	async def postDiscordMessage(self, message, bot):
-		if (message["content"].split(' ')[0] in ['/login', '/logout']) and self.config.sendConnections:
+		if not message.get("replyTo") and message["content"].split(' ')[0] in ('/login', '/logout') and self.config.sendConnections:
 			msg = message["content"]
 
 			if msg.startswith('/login'):
@@ -236,6 +239,11 @@ class tiplanet:
 
 		self.connectionMsg = None
 
+		if message.get("replyTo"):
+			jump_url = await self.getDiscordReplyURL(bot, message["replyTo"])
+			if jump_url:
+				msg = f"[↪ Reply]({jump_url})\n{msg}"
+
 		if self.webhook is None:
 			self.webhook = Webhook.partial(self.config.webhook.id, self.config.webhook.token, client=bot)
 		ds_msg = await self.webhook.send(
@@ -249,6 +257,22 @@ class tiplanet:
 		if ds_msg is None:
 			raise RuntimeError("Discord did not return a message ID")
 		self.rememberMessage(int(message["id"]), ds_msg.id, "forum")
+
+	async def getDiscordReplyURL(self, bot, parent_id):
+		discord_id = next((discord_id for chat_id, discord_id, _ in reversed(self.deletionQueue)
+			if chat_id == parent_id), None)
+		if discord_id is None:
+			return None
+
+		channel_id = self.fullconfig.SHOUTBOX.channel
+		channel = bot.get_channel(channel_id)
+		if channel is None:
+			try:
+				channel = await bot.fetch_channel(channel_id)
+			except (HTTPException, aiohttp.ClientError, asyncio.TimeoutError):
+				return None
+		guild = getattr(channel, "guild", None)
+		return f"https://discord.com/channels/{guild.id}/{channel_id}/{discord_id}" if guild else None
 
 	def rememberMessage(self, chat_id, discord_id, source):
 		self.deletionQueue.append((chat_id, discord_id, source))
