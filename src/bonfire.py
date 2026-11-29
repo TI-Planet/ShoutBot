@@ -25,6 +25,10 @@ class bonfire:
 			try:
 				track = not self.config.TIPLANET.selfBot or not message.content.startswith('/')
 				chat_id = self.chat.postChatMessage(self.generateMessage(message), track=track)
+				if chat_id is not None:
+					self.chat.rememberMessage(chat_id, message.id)
+					self.chat.writeLastIdFile()
+					self.chat.connectionMsg = None
 			except Exception as error:
 				logger.warning("Could not confirm the AJAXChat post (%s)", type(error).__name__)
 				try:
@@ -32,11 +36,6 @@ class bonfire:
 				except Exception:
 					pass
 				return
-
-			if chat_id is not None:
-				self.chat.deletionQueue[self.chat.deletionQueueIndex] = (int(chat_id), message.id)
-				self.chat.deletionQueueIndex = (self.chat.deletionQueueIndex + 1) % len(self.chat.deletionQueue)
-				self.chat.connectionMsg = None
 
 			# temporarily add a reaction in case of success
 			if self.config.DISCORD.messageCheckMarkDuration:

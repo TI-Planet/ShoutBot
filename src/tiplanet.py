@@ -8,6 +8,7 @@ import re
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from collections import deque
 from pathlib import Path
 
 import aiohttp
@@ -47,10 +48,8 @@ class tiplanet:
 		self.config = config.TIPLANET
 		self.parser = Parser(self.config)
 		self.webhook = Webhook.partial(self.config.webhook.id, self.config.webhook.token, adapter=RequestsWebhookAdapter())
-		# self.lastId = None
+		self.deletionQueue = deque(maxlen=config.SHARED.deletionQueueSize)
 		self.loadLastIdFile()
-		self.deletionQueue = [(0, 0) for i in range(config.SHARED.deletionQueueSize)]
-		self.deletionQueueIndex = 0
 		self.relayAttempts = {}
 		self.login()
 		self.connectionMsg = None
@@ -137,9 +136,7 @@ class tiplanet:
 			if message_id <= int(self.lastId):
 				continue
 
-			known_echo = (message["userName"] == self.config.user.username and
-				any(message_id == tp_id for tp_id, _ in self.deletionQueue))
-			if not known_echo:
+			if not any(message_id == tp_id for tp_id, _ in self.deletionQueue):
 				try:
 					await self.relayChatMessage(message, bot)
 				except Exception as error:
@@ -243,8 +240,10 @@ class tiplanet:
 
 		if ds_msg is None:
 			raise RuntimeError("Discord did not return a message ID")
-		self.deletionQueue[self.deletionQueueIndex] = (int(message["id"]), ds_msg.id)
-		self.deletionQueueIndex = (self.deletionQueueIndex + 1) % len(self.deletionQueue)
+		self.rememberMessage(int(message["id"]), ds_msg.id)
+
+	def rememberMessage(self, chat_id, discord_id):
+		self.deletionQueue.append((chat_id, discord_id))
 
 	def postChatMessage(self, message, channel="Public", track=True):
 		last_id = int(self.lastId or 0)
@@ -303,10 +302,13 @@ class tiplanet:
 		except FileNotFoundError:
 			self.lastId = None
 			return
-		self.lastId = json.loads(state).get("lastId") if state.strip() else None
+		data = json.loads(state) if state.strip() else {}
+		self.lastId = data.get("lastId")
+		self.deletionQueue.extend((int(chat_id), int(discord_id))
+			for chat_id, discord_id in data.get("deletionQueue", []))
 
 	def writeLastIdFile(self):
-		state = json.dumps({"lastId": self.lastId})
+		state = json.dumps({"lastId": self.lastId, "deletionQueue": list(self.deletionQueue)})
 		fd, temporary = tempfile.mkstemp(dir=self.STATE_FILE.parent, prefix=".lastId.")
 		try:
 			with os.fdopen(fd, "w", encoding="utf-8") as file:
