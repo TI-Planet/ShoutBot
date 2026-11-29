@@ -1,22 +1,17 @@
-FROM python:3.8.3-slim-buster
+FROM python:3.13-slim-bookworm
 
-# Set the working directory
-RUN mkdir -p /app
 WORKDIR /app
 
-# Deactivate some unneeded python features
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    POETRY_VIRTUALENVS_IN_PROJECT=true
 
-# Install system deps
-RUN rm -rf /var/lib/apt/lists/* && apt-get update && apt-get --no-install-recommends -y install git -y
+RUN pip install --no-cache-dir 'poetry==2.5.2'
+COPY pyproject.toml poetry.lock ./
+RUN poetry sync --only main --no-interaction
 
-# Install the package manager
-RUN pip install 'poetry>=1.0'
+COPY main.py config.json license ./
+COPY src/ src/
+COPY reTagParser/reTagParser.py reTagParser/LICENSE reTagParser/
 
-# Clone repository
-RUN git clone --recurse-submodules https://github.com/TI-Planet/ShoutBot.git ./
-
-# Install stuff
-RUN poetry install
-
+CMD ["/app/.venv/bin/python", "main.py"]

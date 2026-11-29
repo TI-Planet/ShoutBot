@@ -1,10 +1,9 @@
-version: "3.7"
-
 services:
     bot:
-        build: ./docker/
-        command: poetry run python main.py
+        build:
+            context: .
+            dockerfile: docker/Dockerfile
         restart: always
         volumes:
-            - ./config_override.json:/app/config_override.json
+            - ./config_override.json:/app/config_override.json:ro
             - ./lastId.json:/app/lastId.json

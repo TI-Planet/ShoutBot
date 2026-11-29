@@ -16,27 +16,29 @@ If you find a bug, or want some feature you can open an [issue](https://github.c
 
 ### Requirements
 
-For this bot you need to install `python3.8`, `pip` and `poetry`. There is also a [docker](#docker) for easy deployment.
+Use Python 3.13 or 3.14 and Poetry 2.5.2. The [Docker image](#docker) uses Python 3.13.
 
 ### Install
 
-You need to setup dependencies, in your terminal run :
+Initialize the parser submodule and install the locked dependencies from the checkout. Use `python3.14` in the environment command if that is your installed version.
 
 ```sh
-poetry install
+git submodule update --init --recursive
+poetry env use python3.13
+poetry sync
 ```
 
 ### Config
 
 For setting up the bot, you need :
 
--   A Discord bot
+-   A Discord bot with **Message Content Intent** enabled under **Bot → Privileged Gateway Intents** in the Discord Developer Portal
 -   A TI-Planet account
 -   A webhook in your shoutbox Discord channel
 
-In `config.json` you will find every common settings that are not private.
+The defaults are in `config.json`. Copy `config_override.json.default` to `config_override.json` before entering your credentials.
 
-In `config_override.json` you will find settings that are private such as your Discord bot token, your wehbook id and token, or your TI-Planet account. In this file you can overrite every setting you fin in config.json
+Enter the Discord bot token, webhook ID and token, and TI-Planet account credentials in `config_override.json`. Values in this file override `config.json`.
 
 ### Usage
 
@@ -48,30 +50,14 @@ poetry run python main.py
 
 ### Docker
 
-You can easily setup this project using docker:
-
-1. First download `docker-compose.yml` and `config.json` and default `config_override.json`;
-2. Edit settings depending on your server (see [config](#config) part);
-3. Run the docker using the following command :
-
--   run in foreground:
+Build from the checkout after initializing the submodule and creating `config_override.json`. Create the state file before starting Compose so Docker can mount it as a file.
 
 ```sh
-docker-compose up
+touch lastId.json
+docker compose up --build -d
 ```
 
--   run in background:
-
-```sh
-docker-compose up -d
-```
-
-_if you need more help see the docker documentation_
-
-<!-- For updating the container:
-```sh
-docker-compose pull
-``` -->
+Use `docker compose logs -f bot` to follow the bridge logs.
 
 ## Licence
 

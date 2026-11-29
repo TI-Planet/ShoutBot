@@ -13,9 +13,11 @@ from pathlib import Path
 
 import aiohttp
 import requests
-from discord import AllowedMentions, NotFound, Object, RequestsWebhookAdapter, Webhook
+from discord import AllowedMentions, NotFound, Object, SyncWebhook
 from requests.adapters import HTTPAdapter
-from requests.packages.urllib3.util.retry import Retry
+from urllib3 import disable_warnings
+from urllib3.exceptions import InsecureRequestWarning
+from urllib3.util.retry import Retry
 
 from .parser import Parser
 
@@ -47,7 +49,7 @@ class tiplanet:
 		self.fullconfig = config
 		self.config = config.TIPLANET
 		self.parser = Parser(self.config)
-		self.webhook = Webhook.partial(self.config.webhook.id, self.config.webhook.token, adapter=RequestsWebhookAdapter())
+		self.webhook = SyncWebhook.partial(self.config.webhook.id, self.config.webhook.token)
 		self.deletionQueue = deque(maxlen=config.SHARED.deletionQueueSize)
 		self.loadLastIdFile()
 		self.relayAttempts = {}
@@ -294,7 +296,7 @@ class tiplanet:
 
 	def loadLastIdFile(self):
 		if self.config.localServer:
-			requests.packages.urllib3.disable_warnings(requests.packages.urllib3.exceptions.InsecureRequestWarning)
+			disable_warnings(InsecureRequestWarning)
 			self.lastId = 0
 			return
 

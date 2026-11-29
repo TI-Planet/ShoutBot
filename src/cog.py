@@ -10,14 +10,12 @@ class Cog:
 		self.bot = bot
 		self.commands = []
 
-		self.LoadCogs()
-
-	def LoadCogs(self):
+	async def loadCogs(self):
 		if self.cogs.latex.enable:
-			self.bot.add_cog(Latex(self.bot, self.config))
+			await self.bot.add_cog(Latex(self.bot, self.config))
 			self.registerCommands(self.bot.get_cog('Latex'))
 
-		self.bot.add_cog(Chat(self.bot, self.config, self.chat))
+		await self.bot.add_cog(Chat(self.bot, self.config, self.chat))
 		self.registerCommands(self.bot.get_cog('Chat'))
 
 	def registerCommands(self, cog):
