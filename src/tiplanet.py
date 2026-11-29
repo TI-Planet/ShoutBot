@@ -13,13 +13,14 @@ from pathlib import Path
 
 import aiohttp
 import requests
-from discord import AllowedMentions, HTTPException, NotFound, Object, Webhook
+from discord import AllowedMentions, HTTPException, NotFound, Object, Webhook, ui
+from discord.utils import escape_markdown, escape_mentions
 from requests.adapters import HTTPAdapter
 from urllib3 import disable_warnings
 from urllib3.exceptions import InsecureRequestWarning
 from urllib3.util.retry import Retry
 
-from .parser import Parser, split_reply_marker
+from .parser import Parser, discord_message_content, split_reply_marker
 
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,8 @@ logger = logging.getLogger(__name__)
 class tiplanet:
 	PUBLIC_CHANNEL_ID = "0"
 	DISCORD_MESSAGE_LIMIT = 2000
+	REPLY_PREVIEW_LENGTH = 160
+	REPLY_LOOKUP_TIMEOUT = 3
 	# Transient relay failures are retried on each poll before the message is skipped.
 	MAX_RELAY_ATTEMPTS = 150
 	HTTP_TIMEOUT = (5, 30)
@@ -251,40 +254,80 @@ class tiplanet:
 
 		self.connectionMsg = None
 
+		jump_url, parent = None, None
 		if message.get("replyTo"):
-			jump_url = await self.getDiscordReplyURL(bot, message["replyTo"])
-			if jump_url:
-				msg = f"[↪ Reply]({jump_url})\n{msg}"
+			jump_url, parent = await self.getDiscordReplyParent(bot, message["replyTo"])
 
 		if self.webhook is None:
 			self.webhook = Webhook.partial(self.config.webhook.id, self.config.webhook.token, client=bot)
-		ds_msg = await self.webhook.send(
-			self.fitDiscordMessage(msg),
-			wait=True, # so we can get the ds_msg
+		send_args = dict(
+			wait=True,
 			avatar_url=message['avatar'],
 			username=f'{self.fullconfig.DEVPREFIX}{message["userName"]}{roleSuffix}',
-			allowed_mentions=AllowedMentions(everyone=False, users=[await bot.fetch_user(self.config.notif[user]) for user in self.config.notif], roles=False, replied_user=False)
+			allowed_mentions=AllowedMentions(everyone=False, users=[await bot.fetch_user(self.config.notif[user]) for user in self.config.notif], roles=False, replied_user=False),
 		)
+		if parent is None:
+			ds_msg = await self.sendDiscordReplyFallback(msg, jump_url, send_args)
+		else:
+			try:
+				ds_msg = await self.webhook.send(view=self.buildDiscordReplyView(parent, jump_url, msg), **send_args)
+			except HTTPException as error:
+				if error.status != 400:
+					raise
+				logger.warning("Discord rejected the reply preview (%s); sending its jump link", error.code)
+				ds_msg = await self.sendDiscordReplyFallback(msg, jump_url, send_args)
 
 		if ds_msg is None:
 			raise RuntimeError("Discord did not return a message ID")
 		self.rememberMessage(int(message["id"]), ds_msg.id, "forum")
 
-	async def getDiscordReplyURL(self, bot, parent_id):
+	async def sendDiscordReplyFallback(self, msg, jump_url, send_args):
+		if jump_url:
+			msg = f"[↪ Reply]({jump_url})\n{msg}"
+		return await self.webhook.send(self.fitDiscordMessage(msg), **send_args)
+
+	async def getDiscordReplyParent(self, bot, parent_id):
 		discord_id = next((discord_id for chat_id, discord_id, _ in reversed(self.deletionQueue)
 			if chat_id == parent_id), None)
 		if discord_id is None:
-			return None
+			return None, None
 
 		channel_id = self.fullconfig.SHOUTBOX.channel
-		channel = bot.get_channel(channel_id)
-		if channel is None:
-			try:
-				channel = await bot.fetch_channel(channel_id)
-			except (HTTPException, aiohttp.ClientError, asyncio.TimeoutError):
-				return None
-		guild = getattr(channel, "guild", None)
-		return f"https://discord.com/channels/{guild.id}/{channel_id}/{discord_id}" if guild else None
+		jump_url = None
+		try:
+			async with asyncio.timeout(self.REPLY_LOOKUP_TIMEOUT):
+				channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+				guild = getattr(channel, "guild", None)
+				if guild is None:
+					return None, None
+				jump_url = f"https://discord.com/channels/{guild.id}/{channel_id}/{discord_id}"
+				return jump_url, await channel.fetch_message(discord_id)
+		except NotFound:
+			return None, None
+		except (HTTPException, aiohttp.ClientError, TimeoutError):
+			return jump_url, None
+
+	def buildDiscordReplyView(self, parent, jump_url, msg):
+		author = escape_markdown(escape_mentions(parent.author.display_name), ignore_links=False)
+		content = discord_message_content(parent, self.config.webhook.id, clean=True)
+		# End the excerpt at a possible spoiler before flattening Discord formatting.
+		visible, spoiler, _ = content.partition('||')
+		excerpt = ' '.join(visible.split())
+		if spoiler:
+			excerpt = f'{excerpt} […]'.strip()
+		if len(excerpt) > self.REPLY_PREVIEW_LENGTH:
+			excerpt = excerpt[:self.REPLY_PREVIEW_LENGTH].rstrip() + '…'
+		if not excerpt and parent.attachments:
+			excerpt = "Attachment"
+		lines = [f"**{author}**"]
+		if excerpt:
+			lines.append(escape_markdown(escape_mentions(excerpt), ignore_links=False))
+		lines.append(f"[Jump to message]({jump_url})")
+		section = ui.Section(ui.TextDisplay('\n'.join(lines)), accessory=ui.Thumbnail(parent.author.display_avatar.url))
+		view = ui.LayoutView(timeout=None)
+		view.add_item(ui.Container(section, accent_color=0x209D92))
+		view.add_item(ui.TextDisplay(self.fitDiscordMessage(msg)))
+		return view
 
 	def rememberMessage(self, chat_id, discord_id, source):
 		self.deletionQueue.append((chat_id, discord_id, source))

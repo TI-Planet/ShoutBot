@@ -1,4 +1,4 @@
-from .parser import Parser
+from .parser import Parser, discord_message_content
 import asyncio
 import logging
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
@@ -63,7 +63,7 @@ class bonfire:
 		if parent_id is None and getattr(reference, "author", None) is not None:
 			author = self.getName(reference.author)
 
-			quote = reference.clean_content
+			quote = discord_message_content(reference, self.config.TIPLANET.webhook.id, clean=True)
 			quote = self.parser.remove_quotes(quote)
 			quote = self.parser.parse_markdown2bbcode(quote)
 

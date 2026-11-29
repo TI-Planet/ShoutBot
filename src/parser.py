@@ -2,6 +2,7 @@ import html
 import re
 from random import choice
 
+from discord.components import Container, TextDisplay
 from reTagParser.reTagParser import Parser as reParser
 
 
@@ -14,6 +15,22 @@ def split_reply_marker(text, message_id):
 	if match and int(match[1]) < message_id:
 		return int(match[1]), text[match.end():]
 	return None, text
+
+
+LEGACY_REPLY_LINK = re.compile(r"^\[↪ Reply\]\(https://discord\.com/channels/\d+/\d+/\d+\)\n")
+
+
+def discord_message_content(message, webhook_id, *, clean=False):
+	"""Read the reply body without recopying the webhook's original-message preview."""
+	content = message.clean_content if clean else message.content
+	if str(getattr(message, "webhook_id", None)) != str(webhook_id):
+		return content
+	if content:
+		return LEGACY_REPLY_LINK.sub('', content, count=1)
+	components = message.components
+	if len(components) == 2 and isinstance(components[0], Container) and isinstance(components[1], TextDisplay):
+		return components[1].content
+	return content
 
 
 class Parser:

@@ -6,6 +6,8 @@ import aiohttp
 from discord import File
 from discord.ext import commands
 
+from ..parser import discord_message_content
+
 
 class Latex(commands.Cog):
 	# Google retired the Chart API TeX renderer; CodeCogs serves the same kind of PNG.
@@ -18,6 +20,7 @@ class Latex(commands.Cog):
 	def __init__(self, bot, config):
 		self.bot = bot
 		self.config = config.DISCORD.cogs.latex
+		self.webhook_id = config.TIPLANET.webhook.id
 		# Formulas are sent to a third-party renderer, so only handle the channels chosen for it.
 		self.channels = {int(channel) for channel in self.config.channels or [config.SHOUTBOX.channel]}
 
@@ -33,7 +36,8 @@ class Latex(commands.Cog):
 		if message.author == self.bot.user or message.channel.id not in self.channels:
 			return
 
-		formulas = [formula.strip() for formula in re.findall(r"\$\$([\s\S]*?)\$\$", message.content)]
+		content = discord_message_content(message, self.webhook_id)
+		formulas = [formula.strip() for formula in re.findall(r"\$\$([\s\S]*?)\$\$", content)]
 		formulas = [formula for formula in formulas if formula][:self.MAX_FORMULAS]
 		if not formulas:
 			return
