@@ -323,9 +323,8 @@ class tiplanet:
 		if excerpt:
 			lines.append(escape_markdown(escape_mentions(excerpt), ignore_links=False))
 		lines.append(f"[Jump to message]({jump_url})")
-		section = ui.Section(ui.TextDisplay('\n'.join(lines)), accessory=ui.Thumbnail(parent.author.display_avatar.url))
 		view = ui.LayoutView(timeout=None)
-		view.add_item(ui.Container(section, accent_color=0x209D92))
+		view.add_item(ui.Container(ui.TextDisplay('\n'.join(lines)), accent_color=0x209D92))
 		view.add_item(ui.TextDisplay(self.fitDiscordMessage(msg)))
 		return view
 
