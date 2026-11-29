@@ -1,5 +1,6 @@
 import asyncio
 import errno
+import html
 import json
 import logging
 import os
@@ -239,14 +240,41 @@ class tiplanet:
 		self.deletionQueue[self.deletionQueueIndex] = (int(message["id"]), ds_msg.id)
 		self.deletionQueueIndex = (self.deletionQueueIndex + 1) % len(self.deletionQueue)
 
-	def postChatMessage(self, message, channel="Public"):
+	def postChatMessage(self, message, channel="Public", track=True):
+		last_id = int(self.lastId or 0)
 		payload = {
 			"channelName": channel,
+			"lastID": last_id,
+			"getInfos": "userID",
 			"text": message
 		}
+		response = self.session.post(self.getUrl(self.config.chat), data=payload, timeout=self.HTTP_TIMEOUT)
+		root = self.parseChatResponse(response)
+		if not track:
+			return None
 
-		chat = self.session.post(self.getUrl(self.config.chat), data=payload, timeout=self.HTTP_TIMEOUT)
-		return self.publicMessages(self.parseChatResponse(chat))[-1]["id"]
+		user_id = root.findtext("./infos/info[@type='userID']")
+		if not user_id:
+			raise RuntimeError("AJAXChat did not identify the sending account")
+
+		expected = self.storedMessageText(message)
+		known_ids = {tp_id for tp_id, _ in self.deletionQueue}
+		matching_ids = [int(row["id"]) for row in self.publicMessages(root)
+			if row["userId"] == user_id and html.unescape(row["content"]) == expected
+			and int(row["id"]) > last_id and int(row["id"]) not in known_ids]
+		if len(matching_ids) != 1:
+			raise RuntimeError("AJAXChat did not identify a unique posted message")
+		return matching_ids[0]
+
+	UNSAFE_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+	def storedMessageText(self, message):
+		# Mirror AJAXChat::trimMessageText() and insertCustomMessage() for ordinary messages.
+		text = self.UNSAFE_CHARACTERS.sub("", message).strip(" \t\n\r\0\v")
+		text = text[:self.config.messageMaxLength]
+		for original, replacement in (('\\"', '"'), ('&quot;', '"'), ('&amp;', '&'), ('&gt;', '>'), ('&lt;', '<')):
+			text = text.replace(original, replacement)
+		return text
 
 	def deleteChatMessage(self, id):
 		payload = {

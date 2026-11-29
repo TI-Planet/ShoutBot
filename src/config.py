@@ -53,6 +53,7 @@ class config:
 			sid = config_field(["TIPLANET", "cookies", "sid"])
 
 		chat = config_field(["TIPLANET", "chat"])
+		messageMaxLength = int(config_field(["TIPLANET", "messageMaxLength"], defaultValue=1040))
 		keepAwake = config_field(["TIPLANET", "keepAwake"])
 		pollingInterval = config_field(["TIPLANET", "pollingInterval"])
 

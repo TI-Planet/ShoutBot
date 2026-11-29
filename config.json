@@ -26,6 +26,7 @@
 		},
 		"TiBotId": 2147483647,
 		"chat": "/forum/chat/?ajax=true",
+		"messageMaxLength": 1040,
 		"keepAwake": 40000,
 		"pollingInterval": 2,
 		"user": {},

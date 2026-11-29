@@ -1,5 +1,9 @@
 from .parser import Parser
 import asyncio
+import logging
+
+
+logger = logging.getLogger(__name__)
 
 
 class bonfire:
@@ -19,15 +23,17 @@ class bonfire:
 
 		if (message.channel.id == self.config.SHOUTBOX.channel):
 			try:
-				chat_id = self.chat.postChatMessage(self.generateMessage(message))
-			except:
+				track = not self.config.TIPLANET.selfBot or not message.content.startswith('/')
+				chat_id = self.chat.postChatMessage(self.generateMessage(message), track=track)
+			except Exception as error:
+				logger.warning("Could not confirm the AJAXChat post (%s)", type(error).__name__)
 				try:
 					await message.add_reaction('❌')
-				except:
+				except Exception:
 					pass
-				raise("error while updating chat")
+				return
 
-			if chat_id is not None and (self.config.TIPLANET.selfBot == False or not message.content.startswith('/')):
+			if chat_id is not None:
 				self.chat.deletionQueue[self.chat.deletionQueueIndex] = (int(chat_id), message.id)
 				self.chat.deletionQueueIndex = (self.chat.deletionQueueIndex + 1) % len(self.chat.deletionQueue)
 				self.chat.connectionMsg = None
