@@ -226,7 +226,8 @@ class tiplanet:
 		roleSuffix = f' {self.config.roles[role][0]}' if role in self.config.roles else ''
 
 		msg = self.parser.parse_bbcode2markdown(message["content"], int(message["userId"]))
-		if msg is None: return
+		if not msg:
+			return
 
 		self.connectionMsg = None
 

@@ -50,12 +50,12 @@ class bonfire:
 		quotePrefix = ''
 		attachmentSuffix = ''
 
-		# this is a reply, add a public quote
-		if (message.reference):
-			ref = message.reference
-			author = self.getName(ref.resolved.author)
+		# A reply may refer to a deleted message or one outside the Discord cache.
+		reference = getattr(message.reference, "resolved", None)
+		if getattr(reference, "author", None) is not None:
+			author = self.getName(reference.author)
 
-			quote = ref.resolved.clean_content
+			quote = reference.clean_content
 			quote = self.parser.remove_quotes(quote)
 			quote = self.parser.parse_markdown2bbcode(quote)
 
