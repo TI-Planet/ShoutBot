@@ -9,6 +9,7 @@ from discord.ext import commands
 from src.bonfire import bonfire
 from src.cog import Cog
 from src.config import config
+from src.reactions import ReactionBridge
 from src.tiplanet import tiplanet
 
 
@@ -24,6 +25,7 @@ class ShoutBot(commands.Bot):
 		self.chat = chat
 		self.bridge_cogs = Cog(config, self, chat)
 		self.relay = bonfire(config, self, chat, self.bridge_cogs)
+		self.reactions = ReactionBridge(self, chat)
 		self.poll_task = None
 
 	async def setup_hook(self):
@@ -36,6 +38,7 @@ class ShoutBot(commands.Bot):
 				async with self.chat.lock:
 					await asyncio.to_thread(self.chat.refreshLogin)
 					await self.chat.updateChat(self)
+					await self.reactions.update()
 			except Exception as error:
 				logger.warning("Chat poll failed (%s)", type(error).__name__)
 			await asyncio.sleep(self.config.TIPLANET.pollingInterval)
@@ -51,6 +54,12 @@ class ShoutBot(commands.Bot):
 
 	async def on_raw_message_delete(self, event):
 		await self.relay.deleteChat(event)
+
+	async def on_raw_reaction_add(self, event):
+		self.reactions.receive(event, removing=False)
+
+	async def on_raw_reaction_remove(self, event):
+		self.reactions.receive(event, removing=True)
 
 
 def main():

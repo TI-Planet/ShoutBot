@@ -57,6 +57,8 @@ Enter the Discord bot token, webhook ID and token, and TI-Planet account credent
 
 The LaTeX cog renders `$$…$$` formulas with the third-party [CodeCogs](https://latex.codecogs.com) service. It only reads the shoutbox channel unless `DISCORD.cogs.latex.channels` lists other channel IDs. Set `DISCORD.cogs.latex.enable` to `false` to turn it off.
 
+Deploy the matching AJAXChat reaction support and ShoutBot together. Reactions use the ordinary AJAXChat message and deletion flow. In AJAXChat, set `reactionBridgeUserID` to the forum account ShoutBot uses. In Discord, grant **Add Reactions** and **Read Message History** in the shoutbox channel. ShoutBot syncs reactions for messages in its existing message-ID mapping. Standard Discord emoji are shown directly in AJAXChat, and `TIPLANET.emojis` supplies the mappings for custom emoji and AJAXChat smileys. Forum reactions are represented by ShoutBot's single reaction per emoji.
+
 ### Usage
 
 To run the server, run in your terminal :

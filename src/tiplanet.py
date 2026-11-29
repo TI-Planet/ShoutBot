@@ -53,6 +53,8 @@ class tiplanet:
 		# Serializes AJAXChat requests, which run in worker threads, with the bridge state they read and update.
 		self.lock = asyncio.Lock()
 		self.deletionQueue = deque(maxlen=config.SHARED.deletionQueueSize)
+		self.mirroredReactions = set()
+		self.reactionRows = {}
 		self.loadLastIdFile()
 		self.relayAttempts = {}
 		self.login()
@@ -178,7 +180,17 @@ class tiplanet:
 		content = message["content"]
 		deletion = re.fullmatch(r"/delete ([0-9]+)", content.strip())
 		if deletion and user_id == self.config.TiBotId:
-			await self.deleteDiscordMessage(bot, deletion[1])
+			deleted_id = int(deletion[1])
+			if self.reactionRows.pop(deleted_id, None) is None:
+				self.reactionRows = {row_id: row for row_id, row in self.reactionRows.items() if row[0] != deleted_id}
+				await self.deleteDiscordMessage(bot, deleted_id)
+			return
+
+		reaction = re.fullmatch(r"\[react=([1-9][0-9]{0,9})\] ([^\t\r\n]+)(?:\t([1-9][0-9]{0,19})\t[^\t\r\n]+)?", content)
+		if reaction and int(reaction[1]) < int(message["id"]):
+			target_id = int(reaction[1])
+			if any(chat_id == target_id for chat_id, _, _ in self.deletionQueue):
+				self.reactionRows[int(message["id"])] = (target_id, html.unescape(reaction[2]), reaction[3])
 			return
 
 		parent_id, content = split_reply_marker(content, int(message["id"]))
@@ -313,6 +325,18 @@ class tiplanet:
 			text = text.replace(original, replacement)
 		return text
 
+	def postReaction(self, target_id, value, reactor_id, reactor_name):
+		payload = {
+			'lastID': self.lastId or 0,
+			'channelName': 'Public',
+			'text': f'[react={target_id}] {value}',
+			'reactionDiscordID': reactor_id,
+			'reactionDiscordName': reactor_name,
+		}
+		response = self.session.post(self.getUrl(self.config.chat), data=payload,
+			headers={'X-Requested-With': 'XMLHttpRequest'}, timeout=self.HTTP_TIMEOUT)
+		self.parseChatResponse(response)
+
 	def deleteChatMessage(self, id):
 		payload = {
 			"delete": id
@@ -339,8 +363,16 @@ class tiplanet:
 		for chat_id, discord_id, *source in data.get("deletionQueue", []):
 			self.rememberMessage(int(chat_id), int(discord_id), source[0] if source else "forum")
 
+		self.mirroredReactions.update((int(chat_id), emoji) for chat_id, emoji in data.get("mirroredReactions", []))
+		self.reactionRows.update({int(row_id): (int(target_id), value, actor)
+			for row_id, target_id, value, actor in data.get("reactionRows", [])})
+
 	def writeLastIdFile(self):
-		state = json.dumps({"lastId": self.lastId, "deletionQueue": list(self.deletionQueue)})
+		mapped = {chat_id for chat_id, _, _ in self.deletionQueue}
+		self.reactionRows = {row_id: row for row_id, row in self.reactionRows.items() if row[0] in mapped}
+		state = json.dumps({"lastId": self.lastId, "deletionQueue": list(self.deletionQueue),
+			"mirroredReactions": sorted(self.mirroredReactions),
+			"reactionRows": [[row_id, *row] for row_id, row in self.reactionRows.items()]})
 		fd, temporary = tempfile.mkstemp(dir=self.STATE_FILE.parent, prefix=".lastId.")
 		try:
 			with os.fdopen(fd, "w", encoding="utf-8") as file:
