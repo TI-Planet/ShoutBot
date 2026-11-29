@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -15,7 +16,6 @@ from discord import AllowedMentions, NotFound, Object, RequestsWebhookAdapter, W
 from requests.adapters import HTTPAdapter
 from requests.packages.urllib3.util.retry import Retry
 
-from .libs.setInterval import setInterval
 from .parser import Parser
 
 
@@ -71,13 +71,19 @@ class tiplanet:
 		response = self.session.post(loginUrl, data=payload, verify=not self.config.localServer,
 			timeout=self.HTTP_TIMEOUT)
 		response.raise_for_status()
-		self.keepAwake = setInterval(self.login, self.config.keepAwake)
+		self.lastLogin = time.monotonic()
+
+	def refreshLogin(self):
+		if self.config.keepAwake and time.monotonic() - self.lastLogin >= self.config.keepAwake:
+			self.login()
 
 	def logout(self):
 
 		self.writeLastIdFile()
 		logoutUrl = self.getUrl(self.config.logout)
-		sid = self.session.cookies.get_dict()[self.config.cookies.sid]
+		sid = self.session.cookies.get_dict().get(self.config.cookies.sid)
+		if not sid:
+			return
 		payload = {
 			'username': self.config.user.username,
 			'password': self.config.user.password,
