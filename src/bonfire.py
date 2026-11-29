@@ -45,7 +45,7 @@ class bonfire:
 		quotePrefix = ''
 		attachmentSuffix = ''
 
-		# this is a reply, add quote and potential /msg
+		# this is a reply, add a public quote
 		if (message.reference):
 			ref = message.reference
 			author = self.getName(ref.resolved.author)
@@ -54,12 +54,7 @@ class bonfire:
 			quote = self.parser.remove_quotes(quote)
 			quote = self.parser.parse_markdown2bbcode(quote)
 
-			privPrefix = ''
-			if ' (murmure)' in author:
-				privPrefix = f'/msg {author.split(" (murmure)")[0]} '
-				author = author.replace(' (murmure)', '')
-
-			quotePrefix = f'{privPrefix}[quote={author}]{quote}[/quote] '
+			quotePrefix = f'[quote={author}]{quote}[/quote] '
 
 		# this contains files
 		if (message.attachments is not None and len(message.attachments) != 0):

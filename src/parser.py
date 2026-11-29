@@ -103,11 +103,9 @@ class Parser:
 	def parse_bbcode2markdown(self, msg, id, doEmojis=True):
 		msg = html.unescape(msg)
 
-		if msg.split()[0] in ['/privmsgto', '/login', '/logout']:
+		parts = msg.split(None, 1)
+		if not parts or parts[0] in ('/privmsg', '/privmsgto', '/privaction', '/privactionto', '/login', '/logout'):
 			return None
-
-		if msg.startswith('/privmsg '):
-			msg = msg[9:]
 
 		if id == self.config.TiBotId and msg.startswith('/roll '):
 			split = msg.split()

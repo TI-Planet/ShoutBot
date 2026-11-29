@@ -13,6 +13,8 @@ from .parser import Parser
 
 
 class tiplanet:
+	PUBLIC_CHANNEL_ID = "0"
+
 	def __init__(self, config):
 		self.session = requests.Session()
 		self.session.mount("https://",
@@ -77,7 +79,8 @@ class tiplanet:
 			"userRole": message.get("userrole"),
 			"userName": message.username.text,
 			"content": message.find('text').text
-		} for message in soup.find_all("message")]
+		} for message in soup.find_all("message")
+			if message.get("channelid") == self.PUBLIC_CHANNEL_ID]
 
 		return messages
 
@@ -173,8 +176,6 @@ class tiplanet:
 		role = message["userRole"]
 		roleSuffix = f' {self.config.roles[role][0]}' if role in self.config.roles else ''
 
-		privMsgSuffix = ' (murmure)' if message['content'].startswith('/privmsg ') else ''
-
 		msg = self.parser.parse_bbcode2markdown(message["content"], int(message["userId"]))
 		if msg is None: return
 
@@ -184,7 +185,7 @@ class tiplanet:
 			msg,
 			wait=True, # so we can get the ds_msg
 			avatar_url=message['avatar'],
-			username=f'{self.fullconfig.DEVPREFIX}{message["userName"]}{privMsgSuffix}{roleSuffix}',
+			username=f'{self.fullconfig.DEVPREFIX}{message["userName"]}{roleSuffix}',
 			allowed_mentions=AllowedMentions(everyone=False, users=[await bot.fetch_user(self.config.notif[user]) for user in self.config.notif], roles=False, replied_user=False)
 		)
 
