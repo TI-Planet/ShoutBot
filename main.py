@@ -47,8 +47,8 @@ async def on_message(message):
 
 
 @bot.event
-async def on_message_delete(message):
-	discord.deleteChat(message)
+async def on_raw_message_delete(event):
+	discord.deleteChat(event)
 
 
 try:

@@ -136,7 +136,7 @@ class tiplanet:
 			if message_id <= int(self.lastId):
 				continue
 
-			if not any(message_id == tp_id for tp_id, _ in self.deletionQueue):
+			if not any(message_id == tp_id for tp_id, _, _ in self.deletionQueue):
 				try:
 					await self.relayChatMessage(message, bot)
 				except Exception as error:
@@ -187,7 +187,7 @@ class tiplanet:
 		await self.postDiscordMessage(message, bot)
 
 	async def deleteDiscordMessage(self, bot, id):
-		candidates = [ds_id for tp_id, ds_id in self.deletionQueue if tp_id == int(id)]
+		candidates = [ds_id for tp_id, ds_id, _ in self.deletionQueue if tp_id == int(id)]
 		if not candidates:
 			return
 		channel = await bot.fetch_channel(self.fullconfig.SHOUTBOX.channel)
@@ -240,10 +240,10 @@ class tiplanet:
 
 		if ds_msg is None:
 			raise RuntimeError("Discord did not return a message ID")
-		self.rememberMessage(int(message["id"]), ds_msg.id)
+		self.rememberMessage(int(message["id"]), ds_msg.id, "forum")
 
-	def rememberMessage(self, chat_id, discord_id):
-		self.deletionQueue.append((chat_id, discord_id))
+	def rememberMessage(self, chat_id, discord_id, source):
+		self.deletionQueue.append((chat_id, discord_id, source))
 
 	def postChatMessage(self, message, channel="Public", track=True):
 		last_id = int(self.lastId or 0)
@@ -263,7 +263,7 @@ class tiplanet:
 			raise RuntimeError("AJAXChat did not identify the sending account")
 
 		expected = self.storedMessageText(message)
-		known_ids = {tp_id for tp_id, _ in self.deletionQueue}
+		known_ids = {tp_id for tp_id, _, _ in self.deletionQueue}
 		matching_ids = [int(row["id"]) for row in self.publicMessages(root)
 			if row["userId"] == user_id and html.unescape(row["content"]) == expected
 			and int(row["id"]) > last_id and int(row["id"]) not in known_ids]
@@ -304,8 +304,8 @@ class tiplanet:
 			return
 		data = json.loads(state) if state.strip() else {}
 		self.lastId = data.get("lastId")
-		self.deletionQueue.extend((int(chat_id), int(discord_id))
-			for chat_id, discord_id in data.get("deletionQueue", []))
+		for chat_id, discord_id, *source in data.get("deletionQueue", []):
+			self.rememberMessage(int(chat_id), int(discord_id), source[0] if source else "forum")
 
 	def writeLastIdFile(self):
 		state = json.dumps({"lastId": self.lastId, "deletionQueue": list(self.deletionQueue)})
