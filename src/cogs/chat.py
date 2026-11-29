@@ -24,28 +24,24 @@ class Chat(commands.Cog):
 		reply = await message.reply(embed=embed, mention_author=False)
 
 		await reply.add_reaction("🗑️")
-		self.embed[reply.id] = 1
+		# Only the member who asked for the list may delete it.
+		self.embed[reply.id] = message.author.id
 
 		# After 60 seconds, it deletes it from the storage dictionary
 		await asyncio.sleep(60)
-		self.embed.pop(reply.id)
+		self.embed.pop(reply.id, None)
 
 	@commands.Cog.listener()
 	async def on_raw_reaction_add(self, reaction):
-		# Ignore bots
-		if self.bot.get_user(reaction.user_id).bot:
+		# The user cache is not filled without the members intent, so use the event payload.
+		if reaction.user_id == self.bot.user.id or (reaction.member is not None and reaction.member.bot):
+			return
+		if reaction.emoji.name != "🗑️" or self.embed.get(reaction.message_id) != reaction.user_id:
 			return
 
-		# If the reaction is "🗑️" and on a message stored in issue_embeds,
-		# it deletes it and set it deleted in the storage dictionary
-		if reaction.emoji.name == "🗑️" and self.embed.get(reaction.message_id):
-			channel = self.bot.get_channel(reaction.channel_id)
-			message = await channel.fetch_message(reaction.message_id)
-			ref = message.reference
-
-			if self.bot.get_user(reaction.user_id) == ref.resolved.author:
-				await message.delete()
-				self.embed[reaction.message_id] = 0
-			else:
-				return
-
+		channel = self.bot.get_channel(reaction.channel_id) or await self.bot.fetch_channel(reaction.channel_id)
+		try:
+			await channel.get_partial_message(reaction.message_id).delete()
+		except discord.NotFound:
+			pass
+		self.embed.pop(reaction.message_id, None)
