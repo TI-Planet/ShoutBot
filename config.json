@@ -157,7 +157,8 @@
 		},
 		"cogs": {
 			"latex": {
-				"enable": true
+				"enable": true,
+				"channels": []
 			}
 		}
 	}

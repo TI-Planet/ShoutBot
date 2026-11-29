@@ -91,3 +91,5 @@ class config:
 		class cogs:
 			class latex:
 				enable = config_field(["DISCORD", "cogs", "latex", "enable"])
+				# Channel IDs where formulas are rendered; empty means the shoutbox channel only.
+				channels = config_field(["DISCORD", "cogs", "latex", "channels"], defaultValue=[])

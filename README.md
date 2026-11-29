@@ -55,6 +55,8 @@ The defaults are in `config.json`. Copy `config_override.json.default` to `confi
 
 Enter the Discord bot token, webhook ID and token, and TI-Planet account credentials in `config_override.json`. Values in this file override `config.json`.
 
+The LaTeX cog renders `$$…$$` formulas with the third-party [CodeCogs](https://latex.codecogs.com) service. It only reads the shoutbox channel unless `DISCORD.cogs.latex.channels` lists other channel IDs. Set `DISCORD.cogs.latex.enable` to `false` to turn it off.
+
 ### Usage
 
 To run the server, run in your terminal :
