@@ -28,6 +28,21 @@ poetry env use python3.13
 poetry sync
 ```
 
+### Native install on Debian 11
+
+Debian 11 ships Python 3.9. Install a separate Python 3.13 interpreter for ShoutBot with uv. Run the setup as the service account from the checkout. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+
+```sh
+git submodule update --init --recursive
+uv python install --no-bin 3.13
+shoutbot_python="$(uv python find --managed-python 3.13)"
+export POETRY_VIRTUALENVS_IN_PROJECT=true
+uv tool run --python "$shoutbot_python" --from 'poetry==2.5.2' poetry env use "$shoutbot_python"
+uv tool run --python "$shoutbot_python" --from 'poetry==2.5.2' poetry sync --only main
+```
+
+Run `.venv/bin/python main.py` from the checkout. For a systemd service, set `WorkingDirectory` to the checkout and use the absolute paths to `.venv/bin/python` and `main.py` in `ExecStart`. Keep `config_override.json` and `lastId.json` in the checkout across updates.
+
 ### Config
 
 For setting up the bot, you need :
