@@ -33,8 +33,9 @@ class ShoutBot(commands.Bot):
 		while not self.is_closed():
 			await self.wait_until_ready()
 			try:
-				self.chat.refreshLogin()
-				await self.chat.updateChat(self)
+				async with self.chat.lock:
+					await asyncio.to_thread(self.chat.refreshLogin)
+					await self.chat.updateChat(self)
 			except Exception as error:
 				logger.warning("Chat poll failed (%s)", type(error).__name__)
 			await asyncio.sleep(self.config.TIPLANET.pollingInterval)
@@ -49,7 +50,7 @@ class ShoutBot(commands.Bot):
 		await self.process_commands(message)
 
 	async def on_raw_message_delete(self, event):
-		self.relay.deleteChat(event)
+		await self.relay.deleteChat(event)
 
 
 def main():

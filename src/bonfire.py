@@ -24,11 +24,15 @@ class bonfire:
 		if (message.channel.id == self.config.SHOUTBOX.channel):
 			try:
 				track = not self.config.TIPLANET.selfBot or not message.content.startswith('/')
-				chat_id = self.chat.postChatMessage(self.generateMessage(message), track=track)
-				if chat_id is not None:
-					self.chat.rememberMessage(chat_id, message.id, "discord")
-					self.chat.writeLastIdFile()
-					self.chat.connectionMsg = None
+				text = self.generateMessage(message)
+				# Handlers reach the lock in Discord arrival order, and asyncio.Lock wakes waiters in order.
+				# Holding it until the mapping is stored keeps the poller from relaying this post back.
+				async with self.chat.lock:
+					chat_id = await asyncio.to_thread(self.chat.postChatMessage, text, track=track)
+					if chat_id is not None:
+						self.chat.rememberMessage(chat_id, message.id, "discord")
+						self.chat.writeLastIdFile()
+						self.chat.connectionMsg = None
 			except Exception as error:
 				logger.warning("Could not confirm the AJAXChat post (%s)", type(error).__name__)
 				try:
@@ -114,10 +118,11 @@ class bonfire:
 		else:
 			return (int(computed_w), int(max_h))
 
-	def deleteChat(self, event):
+	async def deleteChat(self, event):
 		if event.channel_id != self.config.SHOUTBOX.channel:
 			return
-		for chat_id, discord_id, source in self.chat.deletionQueue:
-			if discord_id == event.message_id and source == "discord":
-				self.chat.deleteChatMessage(chat_id)
-				return
+		async with self.chat.lock:
+			for chat_id, discord_id, source in self.chat.deletionQueue:
+				if discord_id == event.message_id and source == "discord":
+					await asyncio.to_thread(self.chat.deleteChatMessage, chat_id)
+					return

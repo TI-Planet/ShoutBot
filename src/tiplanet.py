@@ -13,7 +13,7 @@ from pathlib import Path
 
 import aiohttp
 import requests
-from discord import AllowedMentions, NotFound, Object, SyncWebhook
+from discord import AllowedMentions, NotFound, Object, Webhook
 from requests.adapters import HTTPAdapter
 from urllib3 import disable_warnings
 from urllib3.exceptions import InsecureRequestWarning
@@ -49,7 +49,9 @@ class tiplanet:
 		self.fullconfig = config
 		self.config = config.TIPLANET
 		self.parser = Parser(self.config)
-		self.webhook = SyncWebhook.partial(self.config.webhook.id, self.config.webhook.token)
+		self.webhook = None
+		# Serializes AJAXChat requests, which run in worker threads, with the bridge state they read and update.
+		self.lock = asyncio.Lock()
 		self.deletionQueue = deque(maxlen=config.SHARED.deletionQueueSize)
 		self.loadLastIdFile()
 		self.relayAttempts = {}
@@ -128,7 +130,8 @@ class tiplanet:
 		} for user in root.findall("./users/user")]
 
 	async def updateChat(self, bot):
-		messages = sorted(self.getChat(), key=lambda message: int(message["id"]))
+		# The caller holds self.lock.
+		messages = sorted(await asyncio.to_thread(self.getChat), key=lambda message: int(message["id"]))
 		if self.lastId is None:
 			self.checkpoint(messages[-1]["id"] if messages else 0)
 			return
@@ -233,7 +236,9 @@ class tiplanet:
 
 		self.connectionMsg = None
 
-		ds_msg = self.webhook.send(
+		if self.webhook is None:
+			self.webhook = Webhook.partial(self.config.webhook.id, self.config.webhook.token, client=bot)
+		ds_msg = await self.webhook.send(
 			self.fitDiscordMessage(msg),
 			wait=True, # so we can get the ds_msg
 			avatar_url=message['avatar'],

@@ -13,7 +13,8 @@ class Chat(commands.Cog):
 
 	@commands.command(name="online")
 	async def _online(self, message):
-		users = self.chat.getOnline()
+		async with self.chat.lock:
+			users = await asyncio.to_thread(self.chat.getOnline)
 		messageContent = ""
 
 		for user in users:
