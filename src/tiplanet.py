@@ -1,10 +1,16 @@
+import asyncio
+import errno
 import json
+import logging
 import os
 import re
+import tempfile
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
+import aiohttp
 import requests
-from discord import AllowedMentions, Object, RequestsWebhookAdapter, Webhook
+from discord import AllowedMentions, NotFound, Object, RequestsWebhookAdapter, Webhook
 from requests.adapters import HTTPAdapter
 from requests.packages.urllib3.util.retry import Retry
 
@@ -12,9 +18,16 @@ from .libs.setInterval import setInterval
 from .parser import Parser
 
 
+logger = logging.getLogger(__name__)
+
+
 class tiplanet:
 	PUBLIC_CHANNEL_ID = "0"
+	DISCORD_MESSAGE_LIMIT = 2000
+	# Transient relay failures are retried on each poll before the message is skipped.
+	MAX_RELAY_ATTEMPTS = 150
 	HTTP_TIMEOUT = (5, 30)
+	STATE_FILE = Path(__file__).resolve().parents[1] / "lastId.json"
 
 	def __init__(self, config):
 		self.session = requests.Session()
@@ -37,6 +50,7 @@ class tiplanet:
 		self.loadLastIdFile()
 		self.deletionQueue = [(0, 0) for i in range(config.SHARED.deletionQueueSize)]
 		self.deletionQueueIndex = 0
+		self.relayAttempts = {}
 		self.login()
 		self.connectionMsg = None
 
@@ -106,56 +120,77 @@ class tiplanet:
 		} for user in root.findall("./users/user")]
 
 	async def updateChat(self, bot):
-		messages = self.getChat()
-		lastId = messages[-1]["id"]
-
+		messages = sorted(self.getChat(), key=lambda message: int(message["id"]))
 		if self.lastId is None:
-			self.lastId = lastId
-
-		# keep recent content only
-		latestMsg = [m for m in messages if int(m["id"]) > int(self.lastId)]
-		messages = []
-		for msg in latestMsg:
-			if msg["userName"] == self.config.user.username:
-				if int(msg["id"]) not in [tp_id for tp_id, ds_id in self.deletionQueue]:
-					messages.append(msg) # this is a message from an other bot, not this instance
-			else:
-				messages.append(msg)
-
-		self.lastId = lastId
-
-		# split between deletions and actual messages
-		msgs = messages
-		deletions, messages = [], []
-		[(deletions if m['content'].startswith('/delete') else messages).append(m) for m in msgs]
-
-		for deletion in deletions:
-			await self.deleteDiscordMessage(bot, deletion['content'].strip().split(' ')[-1])
+			self.checkpoint(messages[-1]["id"] if messages else 0)
+			return
 
 		for message in messages:
-			message['avatar'] = f"https://tiplanet.org/forum/avatar.php?id={message['userId']}"
-			if int(message["userId"]) in self.config.bots: # if it's a bot we parse content for the user who post
-				content = message["content"]
-				match = re.match(r"^\[b]\[color=(#?\w+)]\[url=(?P<urlinfo>.+?)](?P<name>.+?)\[\/url]\[\/color]\[\/b]: ", content)
-				urlinfo = match.group("urlinfo")
-				# urlinfo might contain more than the avatar in the future?
-				message['avatar'] = f'https://cdn.discordapp.com/{urlinfo}'
-				message["content"] = content[len(match.group()):]
-				message["userName"] = match.group("name")
+			message_id = int(message["id"])
+			if message_id <= int(self.lastId):
+				continue
 
-			await self.postDiscordMessage(message, bot)
+			known_echo = (message["userName"] == self.config.user.username and
+				any(message_id == tp_id for tp_id, _ in self.deletionQueue))
+			if not known_echo:
+				try:
+					await self.relayChatMessage(message, bot)
+				except Exception as error:
+					attempts = self.relayAttempts.get(message_id, 0) + 1
+					if self.isTransientRelayError(error) and attempts < self.MAX_RELAY_ATTEMPTS:
+						# Keep the cursor here so the next poll retries this message first.
+						self.relayAttempts = {message_id: attempts}
+						raise
+					logger.warning("Skipping chat message %s after %d attempt(s): %r", message_id, attempts, error)
+			self.relayAttempts.pop(message_id, None)
+			self.checkpoint(message["id"])
+
+	@staticmethod
+	def isTransientRelayError(error):
+		if isinstance(error, (requests.ConnectionError, requests.Timeout, aiohttp.ClientError, asyncio.TimeoutError)):
+			return True
+		status = getattr(error, "status", None)
+		return status == 429 or (isinstance(status, int) and status >= 500)
+
+	@classmethod
+	def fitDiscordMessage(cls, msg):
+		# Discord counts UTF-16 code units; emoji and BBCode expansion can exceed the limit.
+		encoded = msg.encode("utf-16-le")
+		if len(encoded) <= 2 * cls.DISCORD_MESSAGE_LIMIT:
+			return msg
+		return encoded[:2 * (cls.DISCORD_MESSAGE_LIMIT - 1)].decode("utf-16-le", errors="ignore") + "…"
+
+	def checkpoint(self, message_id):
+		self.lastId = message_id
+		self.writeLastIdFile()
+
+	async def relayChatMessage(self, message, bot):
+		user_id = int(message["userId"])
+		content = message["content"]
+		deletion = re.fullmatch(r"/delete ([0-9]+)", content.strip())
+		if deletion and user_id == self.config.TiBotId:
+			await self.deleteDiscordMessage(bot, deletion[1])
+			return
+
+		message["avatar"] = f"https://tiplanet.org/forum/avatar.php?id={user_id}"
+		if user_id in self.config.bots:
+			match = re.match(r"^\[b]\[color=#?\w+]\[url=(?P<avatar>.+?)](?P<name>.+?)\[/url]\[/color]\[/b]: ", content)
+			if match:
+				message["avatar"] = f'https://cdn.discordapp.com/{match["avatar"]}'
+				message["content"] = content[match.end():]
+				message["userName"] = match["name"]
+
+		await self.postDiscordMessage(message, bot)
 
 	async def deleteDiscordMessage(self, bot, id):
+		candidates = [ds_id for tp_id, ds_id in self.deletionQueue if tp_id == int(id)]
+		if not candidates:
+			return
+		channel = await bot.fetch_channel(self.fullconfig.SHOUTBOX.channel)
 		try:
-			candidates = [ds_id for tp_id, ds_id in self.deletionQueue if tp_id == int(id)]
-			if len(candidates) == 0:
-				return
-
-			ds_id = candidates[0]
-			channel = await bot.fetch_channel(self.fullconfig.SHOUTBOX.channel)
-
-			await channel.delete_messages([Object(ds_id)])
-		finally:
+			await channel.delete_messages([Object(candidates[0])])
+		except NotFound:
+			# A deletion replay may have already removed the Discord copy.
 			pass
 
 	async def postDiscordMessage(self, message, bot):
@@ -192,16 +227,17 @@ class tiplanet:
 		self.connectionMsg = None
 
 		ds_msg = self.webhook.send(
-			msg,
+			self.fitDiscordMessage(msg),
 			wait=True, # so we can get the ds_msg
 			avatar_url=message['avatar'],
 			username=f'{self.fullconfig.DEVPREFIX}{message["userName"]}{roleSuffix}',
 			allowed_mentions=AllowedMentions(everyone=False, users=[await bot.fetch_user(self.config.notif[user]) for user in self.config.notif], roles=False, replied_user=False)
 		)
 
-		if ds_msg is not None:
-			self.deletionQueue[self.deletionQueueIndex] = (int(message["id"]), ds_msg.id)
-			self.deletionQueueIndex = (self.deletionQueueIndex + 1) % len(self.deletionQueue)
+		if ds_msg is None:
+			raise RuntimeError("Discord did not return a message ID")
+		self.deletionQueue[self.deletionQueueIndex] = (int(message["id"]), ds_msg.id)
+		self.deletionQueueIndex = (self.deletionQueueIndex + 1) % len(self.deletionQueue)
 
 	def postChatMessage(self, message, channel="Public"):
 		payload = {
@@ -229,17 +265,31 @@ class tiplanet:
 			return
 
 		try:
-			with open(os.path.join(os.path.dirname(__file__), '../lastId.json')) as file:
-				file = json.load(file)
-
-				if file["lastId"]:
-					self.lastId = file["lastId"]
-				else:
-					self.lastId = None
-		except:
+			state = self.STATE_FILE.read_text(encoding="utf-8")
+		except FileNotFoundError:
 			self.lastId = None
-			pass
+			return
+		self.lastId = json.loads(state).get("lastId") if state.strip() else None
 
 	def writeLastIdFile(self):
-		with open(os.path.join(os.path.dirname(__file__), '../lastId.json'), "w") as file:
-			file.write(json.dumps({ "lastId": self.lastId }))
+		state = json.dumps({"lastId": self.lastId})
+		fd, temporary = tempfile.mkstemp(dir=self.STATE_FILE.parent, prefix=".lastId.")
+		try:
+			with os.fdopen(fd, "w", encoding="utf-8") as file:
+				file.write(state)
+				file.flush()
+				os.fsync(file.fileno())
+			try:
+				os.replace(temporary, self.STATE_FILE)
+			except OSError as error:
+				if error.errno != errno.EBUSY:
+					raise
+				# Docker Compose can bind mount lastId.json as a single file.
+				with self.STATE_FILE.open("r+", encoding="utf-8") as mounted:
+					mounted.write(state)
+					mounted.truncate()
+					mounted.flush()
+					os.fsync(mounted.fileno())
+		finally:
+			if os.path.exists(temporary):
+				os.unlink(temporary)
