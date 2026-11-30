@@ -309,6 +309,8 @@ class tiplanet:
 
 	def buildDiscordReplyView(self, parent, jump_url, msg):
 		author = escape_markdown(escape_mentions(parent.author.display_name), ignore_links=False)
+		# Escape any unescaped brackets because the name is now a Markdown link label.
+		author = re.sub(r"(?<!\\)((?:\\\\)*)([\[\]])", r"\1\\\2", author)
 		content = discord_message_content(parent, self.config.webhook.id, clean=True)
 		# End the excerpt at a possible spoiler before flattening Discord formatting.
 		visible, spoiler, _ = content.partition('||')
@@ -319,10 +321,9 @@ class tiplanet:
 			excerpt = excerpt[:self.REPLY_PREVIEW_LENGTH].rstrip() + '…'
 		if not excerpt and parent.attachments:
 			excerpt = "Attachment"
-		lines = [f"**{author}**"]
+		lines = [f"[↪ {author}]({jump_url})"]
 		if excerpt:
 			lines.append(escape_markdown(escape_mentions(excerpt), ignore_links=False))
-		lines.append(f"[Jump to message]({jump_url})")
 		view = ui.LayoutView(timeout=None)
 		view.add_item(ui.Container(ui.TextDisplay('\n'.join(lines)), accent_color=0x209D92))
 		view.add_item(ui.TextDisplay(self.fitDiscordMessage(msg)))
