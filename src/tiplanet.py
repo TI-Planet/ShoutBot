@@ -10,6 +10,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections import deque
 from pathlib import Path
+from string import punctuation
 
 import aiohttp
 import requests
@@ -30,6 +31,9 @@ class tiplanet:
 	PUBLIC_CHANNEL_ID = "0"
 	DISCORD_MESSAGE_LIMIT = 2000
 	REPLY_PREVIEW_LENGTH = 160
+	REPLY_MARKDOWN_ESCAPES = re.compile(
+		rf"(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)|\\(?P<escaped>[{re.escape(punctuation)}])", re.S
+	)
 	REPLY_LOOKUP_TIMEOUT = 3
 	# Transient relay failures are retried on each poll before the message is skipped.
 	MAX_RELAY_ATTEMPTS = 150
@@ -314,6 +318,8 @@ class tiplanet:
 		content = discord_message_content(parent, self.config.webhook.id, clean=True)
 		# End the excerpt at a possible spoiler before flattening Discord formatting.
 		visible, spoiler, _ = content.partition('||')
+		# The source is already Markdown. Undo its escapes outside code before escaping the preview.
+		visible = self.REPLY_MARKDOWN_ESCAPES.sub(lambda match: match['escaped'] or match[0], visible)
 		excerpt = ' '.join(visible.split())
 		if spoiler:
 			excerpt = f'{excerpt} […]'.strip()
