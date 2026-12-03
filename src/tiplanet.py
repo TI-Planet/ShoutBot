@@ -329,7 +329,7 @@ class tiplanet:
 			excerpt = "Attachment"
 		lines = [f"[↪ {author}]({jump_url})"]
 		if excerpt:
-			lines.append(escape_markdown(escape_mentions(excerpt), ignore_links=False))
+			lines.append(escape_markdown(escape_mentions(excerpt), ignore_links=True))
 		view = ui.LayoutView(timeout=None)
 		view.add_item(ui.Container(ui.TextDisplay('\n'.join(lines)), accent_color=0x209D92))
 		view.add_item(ui.TextDisplay(self.fitDiscordMessage(msg)))
